@@ -17,7 +17,7 @@ jobs:
           git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
           ~/emsdk/emsdk install latest && ~/emsdk/emsdk activate latest
       - name: Compiler en WASM
-        run: source ~/emsdk/emsdk_env.sh && ./build.sh
+        run: source ~/emsdk/emsdk_env.sh && bash build.sh
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with: { path: web }
