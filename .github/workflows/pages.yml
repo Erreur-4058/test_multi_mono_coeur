@@ -1,0 +1,30 @@
+# Compile le C++ en WebAssembly puis publie web/ sur GitHub Pages.
+# Reglage requis : Settings > Pages > Source = "GitHub Actions".
+name: Deploy to GitHub Pages
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: read, pages: write, id-token: write }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test natif
+        run: g++ -O2 -DNATIVE_TEST src/sieve.cpp -o t && ./t
+      - name: Installer emsdk
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
+          ~/emsdk/emsdk install latest && ~/emsdk/emsdk activate latest
+      - name: Compiler en WASM
+        run: source ~/emsdk/emsdk_env.sh && ./build.sh
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: web }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4

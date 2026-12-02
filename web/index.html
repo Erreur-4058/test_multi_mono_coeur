@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cribles de nombres premiers — WebAssembly</title>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--tx:#1d1d1b;--mut:#6b6b66;--bd:#dcdcd6;--ac:#3b5bdb;--ok:#2b8a3e;--ko:#c92a2a}
+@media(prefers-color-scheme:dark){:root{--bg:#161618;--card:#212124;--tx:#ececec;--mut:#9a9aa0;--bd:#38383d;--ac:#7c93ff;--ok:#51cf66;--ko:#ff6b6b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,sans-serif}
+main{max-width:920px;margin:0 auto;padding:24px 16px 48px}h1{font-size:24px;margin:0 0 4px}h2{font-size:16px;margin:0 0 12px}
+.sub{color:var(--mut);margin:0 0 20px}.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:16px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:6px 20px}
+.kv{display:flex;justify-content:space-between;gap:12px;border-bottom:1px dashed var(--bd);padding:3px 0}.kv span:first-child{color:var(--mut)}.kv span:last-child{text-align:right;word-break:break-word}
+label{display:block;margin:4px 0}input[type=number],input[type=text]{width:100%;padding:8px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--tx);font:inherit}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.row>div{flex:1;min-width:180px}
+button{padding:9px 18px;border:0;border-radius:6px;background:var(--ac);color:#fff;font:inherit;cursor:pointer}button:disabled{opacity:.5;cursor:wait}
+button.sec{background:transparent;color:var(--tx);border:1px solid var(--bd)}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--bd)}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.bar{height:8px;border-radius:4px;background:var(--ac);min-width:2px}.ok{color:var(--ok)}.ko{color:var(--ko)}.mut{color:var(--mut)}
+.scroll{overflow-x:auto}
+.big{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:8px}
+.big div{background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:10px 12px}
+.big b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.big small{color:var(--mut)}
+</style>
+</head>
+<body>
+<main>
+<h1>Cribles de nombres premiers</h1>
+<p class="sub">Eratosthène, Wheel mod 30, Sundaram et crible segmenté multi-threads — tout en WebAssembly, dans des Web Workers.</p>
+
+<div class="card">
+  <h2>Configuration de la machine</h2>
+  <div class="grid" id="cfg"></div>
+  <p class="mut" style="margin:10px 0 0;font-size:13px">Un navigateur ne donne pas le modèle exact du processeur : on affiche ce qu’il expose (threads logiques, architecture, GPU, mémoire approx.).</p>
+</div>
+
+<div class="card">
+  <h2>Lancer un calcul</h2>
+  <div class="row">
+    <div><label for="n">Chercher les premiers ≤ N</label><input type="text" id="n" value="100000000" inputmode="numeric"></div>
+    <div><label for="thr">Threads (crible segmenté)</label><input type="number" id="thr" min="1" max="64" value="4"></div>
+  </div>
+  <div style="margin:12px 0">
+    <label><input type="checkbox" class="alg" value="eratosthene" checked> Eratosthène (impairs seulement) — mono</label>
+    <label><input type="checkbox" class="alg" value="wheel30" checked> Wheel mod 30 — mono</label>
+    <label><input type="checkbox" class="alg" value="sundaram" checked> Sundaram — mono</label>
+    <label><input type="checkbox" class="alg" value="segment" checked> Segmenté : mono (1 thread) puis multi-threads, avec le gain</label>
+  </div>
+  <button id="go">Lancer</button> <button id="clr" class="sec">Effacer</button>
+  <span id="st" class="mut" style="margin-left:10px"></span>
+</div>
+
+<div class="card" id="sum" style="display:none">
+  <h2>Mono vs multi-threads</h2>
+  <div id="sumbody"></div>
+</div>
+
+<div class="card">
+  <h2>Résultats</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Algorithme</th><th class="n">N</th><th class="n">Premiers</th><th class="n">Temps (ms)</th><th style="width:18%"></th><th class="n">Gain vs seg. mono</th><th>Vérif.</th></tr></thead>
+    <tbody id="res"><tr><td colspan="7" class="mut">Aucun résultat.</td></tr></tbody>
+  </table></div>
+</div>
+</main>
+
+<script>
+const NAMES={eratosthene:'Eratosthène',wheel30:'Wheel mod 30',sundaram:'Sundaram',segment:'Segmenté multi-threads'};
+const KNOWN={10:4,100:25,1e3:168,1e4:1229,1e5:9592,1e6:78498,1e7:664579,1e8:5761455,1e9:50847534,1e10:455052511,1e11:4118054813};
+const MAX_MONO=1.5e9, MAX_SEG=1e11;
+const $=s=>document.querySelector(s);
+
+// ---------- Config machine ----------
+async function showConfig(){
+  const rows=[];const add=(k,v)=>rows.push([k,v]);
+  add('Threads logiques (cœurs CPU)',navigator.hardwareConcurrency??'inconnu');
+  add('Mémoire (approx., plafonnée à 8 Go)',navigator.deviceMemory?navigator.deviceMemory+' Go':'non exposée');
+  const uad=navigator.userAgentData;
+  if(uad){
+    try{const h=await uad.getHighEntropyValues(['architecture','bitness','platformVersion','model']);
+      add('Architecture',(h.architecture||'?')+(h.bitness?' · '+h.bitness+' bits':''));
+      add('Système',uad.platform+' '+(h.platformVersion||''));
+    }catch(e){add('Système',uad.platform)}
+  }else{add('Plateforme',navigator.platform||'?')}
+  try{const gl=document.createElement('canvas').getContext('webgl');const x=gl.getExtension('WEBGL_debug_renderer_info');
+    add('GPU',x?gl.getParameter(x.UNMASKED_RENDERER_WEBGL):'non exposé');}catch(e){add('GPU','non exposé')}
+  add('Écran',screen.width+'×'+screen.height+' @'+(devicePixelRatio||1)+'x');
+  add('Navigateur',navigator.userAgent.replace(/^Mozilla\/5.0 /,'').slice(0,90));
+  const simd=WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]));
+  add('WebAssembly SIMD',simd?'oui':'non');
+  add('WebAssembly threads partagés',(typeof SharedArrayBuffer!=='undefined'&&crossOriginIsolated)?'oui':'non (on utilise des workers indépendants)');
+  $('#cfg').innerHTML=rows.map(([k,v])=>`<div class="kv"><span>${k}</span><span>${v}</span></div>`).join('');
+  const hc=navigator.hardwareConcurrency;if(hc)$('#thr').value=hc;
+}
+
+// ---------- Exécution ----------
+const mk=()=>new Worker('worker.js');
+function once(msg){return new Promise((ok,ko)=>{const w=mk();
+  w.onmessage=e=>{w.terminate();e.data.error?ko(new Error(e.data.error)):ok(e.data)};
+  w.onerror=e=>{w.terminate();ko(new Error(e.message||'erreur worker'))};w.postMessage(msg)})}
+
+async function runSegment(n,threads){
+  const workers=Array.from({length:threads},mk);
+  await Promise.all(workers.map(w=>new Promise((ok,ko)=>{w.onmessage=()=>ok();w.onerror=ko;w.postMessage({warm:true})})));
+  const total=n+1,chunks=threads*8,size=Math.ceil(total/chunks),queue=[];
+  for(let lo=0;lo<total;lo+=size)queue.push([lo,Math.min(lo+size,total)]);
+  let sum=0;const t0=performance.now();
+  await Promise.all(workers.map(w=>new Promise((ok,ko)=>{
+    const next=()=>{const c=queue.shift();if(!c){w.terminate();return ok()}w.postMessage({algo:'segment',lo:c[0],hi:c[1]})};
+    w.onmessage=e=>{if(e.data.error)return ko(new Error(e.data.error));sum+=e.data.count;next()};
+    w.onerror=e=>ko(new Error(e.message));next()})));
+  return{count:sum,ms:performance.now()-t0};
+}
+
+let results=[];
+function render(){
+  const tb=$('#res');if(!results.length){tb.innerHTML='<tr><td colspan="7" class="mut">Aucun résultat.</td></tr>';return}
+  const mx=Math.max(...results.map(r=>r.ms));
+  tb.innerHTML=results.map(r=>{
+    const exp=KNOWN[r.n];let v='<span class="mut">—</span>';
+    if(r.error)v=`<span class="ko">${r.error}</span>`;
+    else if(exp!==undefined)v=exp===r.count?'<span class="ok">✓ correct</span>':`<span class="ko">✗ attendu ${exp}</span>`;
+    return `<tr><td>${r.label}</td><td class="n">${r.n.toLocaleString('fr-FR')}</td><td class="n">${r.error?'—':r.count.toLocaleString('fr-FR')}</td>
+    <td class="n">${r.error?'—':r.ms.toFixed(1)}</td><td>${r.error?'':`<div class="bar" style="width:${Math.max(2,100*r.ms/mx)}%"></div>`}</td><td class="n">${r.gain?`<span class="${r.gain>=1?'ok':'ko'}">×${r.gain.toFixed(2)}</span>`:'—'}</td><td>${v}</td></tr>`}).join('');
+}
+
+let history=[];
+function renderHistory(){
+  if(!history.length)return'';
+  return `<h2 style="margin-top:16px">Historique de tous les tests</h2><div class="scroll"><table>
+  <thead><tr><th class="n">#</th><th class="n">N</th><th class="n">Threads</th><th class="n">Mono (ms)</th><th class="n">Multi (ms)</th><th class="n">Gain</th><th class="n">Efficacité</th></tr></thead><tbody>`+
+  history.map(h=>`<tr><td class="n">${h.id}</td><td class="n">${h.n.toLocaleString('fr-FR')}</td><td class="n">${h.th}</td><td class="n">${h.mono.toFixed(1)}</td><td class="n">${h.multi.toFixed(1)}</td><td class="n"><span class="${h.gain>=1?'ok':'ko'}">×${h.gain.toFixed(2)}</span></td><td class="n">${h.eff.toFixed(0)} %</td></tr>`).join('')+'</tbody></table></div>';
+}
+function summary(batch,threads){
+  const g=k=>batch.find(b=>b.key===k&&!b.error);
+  const m=g('segMono'),u=g('segMulti'),e=g('eratosthene');
+  if(m)batch.forEach(b=>{if(!b.error&&b.ms>0)b.gain=m.ms/b.ms});
+  render();
+  if(!m||!u){$('#sum').style.display=history.length?'block':'none';$('#sumbody').innerHTML=renderHistory();return}
+  const sp=m.ms/u.ms,eff=sp/threads*100,fmt=x=>x.toFixed(1);
+  history.unshift({id:history.length+1,n:m.n,th:threads,mono:m.ms,multi:u.ms,gain:sp,eff});
+  let h=`<div class="big">
+    <div><small>Mono (1 thread)</small><b>${fmt(m.ms)} ms</b></div>
+    <div><small>Multi (${threads} threads)</small><b>${fmt(u.ms)} ms</b></div>
+    <div><small>Gain</small><b class="${sp>=1?'ok':'ko'}">×${sp.toFixed(2)}</b></div>
+    <div><small>Efficacité</small><b>${eff.toFixed(0)} %</b></div>
+    <div><small>Temps gagné</small><b>${fmt(m.ms-u.ms)} ms</b></div>
+  </div>`;
+  if(e)h+=`<div class="kv"><span>Gain multi vs Eratosthène classique (mono)</span><span>×${(e.ms/u.ms).toFixed(2)}</span></div>`;
+  h+=`<p class="mut" style="margin:8px 0 0;font-size:13px">Gain = temps mono ÷ temps multi (même algorithme segmenté). Efficacité = gain ÷ nombre de threads (100 % = gain parfait). Pour un petit N, le multi peut être moins rapide : le coût de démarrage des workers domine.</p>`;
+  $('#sumbody').innerHTML=h+renderHistory();$('#sum').style.display='block';
+}
+
+$('#go').onclick=async()=>{
+  const n=Math.floor(Number($('#n').value.replace(/[\s_]/g,'')));
+  const threads=Math.max(1,Math.min(64,parseInt($('#thr').value)||1));
+  if(!Number.isFinite(n)||n<0){$('#st').textContent='N invalide.';return}
+  const algs=[...document.querySelectorAll('.alg:checked')].map(e=>e.value);
+  $('#go').disabled=true;$('#sum').style.display='none';
+  const batch=[];
+  const push=r=>{batch.push(r);results=[r,...results];render()};
+  const jobs=[];
+  for(const a of algs){
+    if(a==='segment'){
+      jobs.push({a,label:'Segmenté — mono (1 th.)',th:1,key:'segMono'});
+      if(threads>1)jobs.push({a,label:`Segmenté — multi (${threads} th.)`,th:threads,key:'segMulti'});
+    }else jobs.push({a,label:NAMES[a]+' — mono',key:a});
+  }
+  for(const j of jobs){
+    $('#st').textContent=`Calcul : ${j.label}…`;
+    try{
+      if(j.a==='segment'){
+        if(n>MAX_SEG)throw new Error('N trop grand (max '+MAX_SEG.toExponential(0)+')');
+        const r=await runSegment(n,j.th);push({label:j.label,key:j.key,n,...r});
+      }else{
+        if(n>MAX_MONO)throw new Error('N trop grand pour ce crible (max '+MAX_MONO.toExponential(1)+', mémoire)');
+        const r=await once({algo:j.a,n});if(r.count<0)throw new Error('mémoire insuffisante');
+        push({label:j.label,key:j.key,n,...r});
+      }
+    }catch(e){push({label:j.label,key:j.key,n,error:e.message,ms:0,count:0})}
+  }
+  summary(batch,threads);
+  const good=batch.filter(b=>!b.error),counts=new Set(good.map(b=>b.count));
+  $('#st').textContent=good.length>1?(counts.size===1?'Terminé — tous les résultats concordent ✓':'Terminé — ATTENTION : résultats différents'):'Terminé.';
+  $('#go').disabled=false;
+};
+$('#clr').onclick=()=>{results=[];history=[];render();$('#sum').style.display='none';$('#st').textContent=''};
+showConfig();
+</script>
+</body>
+</html>
