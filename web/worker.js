@@ -42,6 +42,11 @@ function timed(fn, start) {
 self.onmessage = async (e) => {
   const d = e.data;
   try {
+    if (d.algo === 'merge2') {                      // fusion de deux tranches triées (fusion parallèle)
+      const a = new Float64Array(d.a), b = new Float64Array(d.b);
+      const t = performance.now(), r = merge2(a, b);
+      return self.postMessage({ buf: r.buffer, ms: performance.now() - t, id: d.id }, [r.buffer]);
+    }
     if (d.algo === 'merge') {                       // fusion de tableaux tries (arbre de fusions pairwise)
       let arrs = d.bufs.map(b => new Float64Array(b));
       const t = performance.now();
