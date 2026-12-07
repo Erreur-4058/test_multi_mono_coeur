@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cribles de nombres premiers — WebAssembly</title>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--tx:#1d1d1b;--mut:#6b6b66;--bd:#dcdcd6;--ac:#3b5bdb;--ok:#2b8a3e;--ko:#c92a2a}
+@media(prefers-color-scheme:dark){:root{--bg:#161618;--card:#212124;--tx:#ececec;--mut:#9a9aa0;--bd:#38383d;--ac:#7c93ff;--ok:#51cf66;--ko:#ff6b6b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,sans-serif}
+main{max-width:920px;margin:0 auto;padding:24px 16px 48px}h1{font-size:24px;margin:0 0 4px}h2{font-size:16px;margin:0 0 12px}
+.sub{color:var(--mut);margin:0 0 20px}.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:16px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:6px 20px}
+.kv{display:flex;justify-content:space-between;gap:12px;border-bottom:1px dashed var(--bd);padding:3px 0}.kv span:first-child{color:var(--mut)}.kv span:last-child{text-align:right;word-break:break-word}
+label{display:block;margin:4px 0}input[type=number],input[type=text]{width:100%;padding:8px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--tx);font:inherit}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}.row>div{flex:1;min-width:180px}
+button{padding:9px 18px;border:0;border-radius:6px;background:var(--ac);color:#fff;font:inherit;cursor:pointer}button:disabled{opacity:.5;cursor:wait}
+button.sec{background:transparent;color:var(--tx);border:1px solid var(--bd)}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--bd)}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.bar{height:8px;border-radius:4px;background:var(--ac);min-width:2px}.ok{color:var(--ok)}.ko{color:var(--ko)}.mut{color:var(--mut)}
+.scroll{overflow-x:auto}
+.chart{margin:8px 0}code{background:var(--bg);padding:1px 5px;border-radius:4px;font-size:13px}
+pre.cmd{background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:10px;overflow:auto;font-size:13px}
+details.card>summary{cursor:pointer;font-weight:600;font-size:16px}
+#log{margin:10px 0 0;padding:10px;max-height:280px;overflow:auto;background:var(--bg);border:1px solid var(--bd);border-radius:6px;font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+.logbar{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}.logbar button{padding:5px 12px;font-size:13px}
+.big{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:8px}
+.big div{background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:10px 12px}
+.big b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.big small{color:var(--mut)}
+</style>
+</head>
+<body>
+<main>
+<h1>Cribles de nombres premiers</h1>
+<div class="card" style="padding:10px 16px"><b>Aller à :</b> <a href="#sec-crible">Cribles</a> · <a href="#sec-somme">Somme</a> · <a href="#sec-tri">Tri</a> · <a href="#sec-bench">Benchmark par taille</a> · <a href="#sec-mem">Mémoire L1/L2/L3/RAM/swap</a> · <a href="#wk">Temps par worker</a> · <a href="#sec-export">Export CSV/JSON</a> · <a href="#logbox">Journal</a><br><span id="auto" class="mut" style="font-size:13px">Chargement de la config…</span> <button id="rerun" style="padding:6px 14px;font-size:13px">Lancer l’analyse complète</button></div>
+<p class="sub">Eratosthène, Wheel mod 30, Sundaram et crible segmenté multi-threads — tout en WebAssembly, dans des Web Workers.</p>
+
+<div class="card">
+  <h2>Configuration de la machine</h2>
+  <div class="grid" id="cfg"></div>
+  <button id="cpy" class="sec" style="margin-top:10px">Copier la config (JSON)</button>
+  <p class="mut" style="margin:10px 0 0;font-size:13px">Un navigateur ne donne pas le modèle exact du processeur : on affiche ce qu’il expose (threads logiques, architecture, GPU, mémoire approx.).</p>
+</div>
+
+<div class="card" id="sec-crible">
+  <h2>Lancer un calcul</h2>
+  <div class="row">
+    <div><label for="n">Chercher les premiers ≤ N</label><input type="text" id="n" value="100000000" inputmode="numeric"></div>
+    <div><label for="thr">Threads (crible segmenté)</label><input type="number" id="thr" min="1" max="64" value="4"></div>
+  </div>
+  <div style="margin:12px 0">
+    <label><input type="checkbox" class="alg" value="eratosthene" checked> Eratosthène (impairs seulement) — mono</label>
+    <label><input type="checkbox" class="alg" value="wheel30" checked> Wheel mod 30 — mono</label>
+    <label><input type="checkbox" class="alg" value="sundaram" checked> Sundaram — mono</label>
+    <label><input type="checkbox" class="alg" value="segment" checked> Segmenté : mono (1 thread) puis multi-threads, avec le gain</label>
+  </div>
+  <button id="go">Lancer</button> <button id="clr" class="sec">Effacer</button>
+  <span id="st" class="mut" style="margin-left:10px"></span>
+</div>
+
+<div class="card" id="sec-somme">
+  <h2>Somme des 1/ln(ln(ln x)) — calcul pur (WASM de Somme_vEtudiant.cpp)</h2>
+  <div class="row">
+    <div><label for="n2">N (en millions d’éléments)</label><input type="text" id="n2" value="200" inputmode="numeric"></div>
+    <div><label for="thr2">Threads</label><input type="number" id="thr2" min="1" max="64" value="16"></div>
+  </div>
+  <div style="margin-top:12px"><button id="go2">Lancer la somme</button> <span id="st2" class="mut" style="margin-left:10px"></span></div>
+  <div id="out2" style="margin-top:12px"></div>
+</div>
+
+<div class="card" id="sec-tri">
+  <h2>Tri — QuickSort / std::sort / QuickSort parallèle (WASM de TriTableau.hpp)</h2>
+  <div class="row">
+    <div><label for="n3">N (en millions de réels)</label><input type="text" id="n3" value="4" inputmode="numeric"></div>
+  </div>
+  <p class="mut" style="margin:8px 0">Teste QuickSort mono, <code>std::sort</code> mono, puis QuickSort sur 2, 4, 6… threads (chaque worker trie sa tranche, puis fusion). Max 60 millions.</p>
+  <button id="gosort">Lancer les tris</button> <span id="st3" class="mut" style="margin-left:10px"></span>
+  <div class="chart" id="sortchart"></div>
+  <div class="scroll"><table><thead id="sorthead"></thead><tbody id="sorttab"></tbody></table></div>
+</div>
+
+<div class="card" id="sec-bench">
+  <h2>Benchmark par taille (WASM de bench_tp3.cpp) — effet des caches</h2>
+  <div class="row">
+    <div><label for="nb">N max (millions, ≤ 32)</label><input type="text" id="nb" value="4" inputmode="decimal"></div>
+    <div><label for="rb">Répétitions (médiane)</label><input type="number" id="rb" min="1" max="9" value="3"></div>
+  </div>
+  <p class="mut" style="margin:8px 0">Pour chaque taille (50 000 → N max) : QuickSort mono, <code>std::sort</code> mono, puis QuickSort parallèle sur 2, 4, 8… threads, avec la médiane de plusieurs essais. Le temps par élément montre les paliers de cache ; l’accélération montre quand le parallélisme devient rentable.</p>
+  <button id="gobench">Lancer le benchmark</button> <button id="dlbench" class="sec" disabled>Télécharger le CSV (format bench_tp3)</button> <span id="st5" class="mut" style="margin-left:10px"></span>
+  <h2 style="margin-top:14px">Temps par élément (ns) selon la taille du tableau</h2><div class="chart" id="benchns"></div>
+  <h2>Accélération (mono ÷ multi) selon la taille</h2><div class="chart" id="benchacc"></div>
+  <div class="scroll"><table><thead id="benchhead"></thead><tbody id="benchtab"></tbody></table></div>
+</div>
+
+<div class="card" id="sec-mem">
+  <h2>Hiérarchie mémoire : L1 / L2 / L3 / RAM</h2>
+  <div class="row">
+    <div><label for="memmax">Taille max testée</label><select id="memmax" style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);font:inherit"><option value="67108864">64 Mo (rapide)</option><option value="134217728" selected>128 Mo (auto)</option><option value="268435456">256 Mo</option><option value="536870912">512 Mo</option></select></div>
+  </div>
+  <p class="mut" style="margin:8px 0">Latence mesurée par « pointer chasing » aléatoire (chaque accès dépend du précédent) et bande passante par lecture séquentielle, pour des tailles de 4 Ko à la taille max. Les paliers révèlent les niveaux de cache.</p>
+  <button id="gomem">Mesurer la mémoire</button> <span id="st4" class="mut" style="margin-left:10px"></span>
+  <h2 style="margin-top:14px">Latence d’un accès (ns, échelle log)</h2><div class="chart" id="memlat"></div>
+  <h2>Bande passante en lecture (Go/s)</h2><div class="chart" id="membw"></div>
+  <div class="scroll"><table><thead><tr><th>Niveau (estimé)</th><th>Taille</th><th class="n">Latence (ns)</th><th class="n">× L1</th><th class="n">Bande passante (Go/s)</th></tr></thead><tbody id="memtab"><tr><td colspan="5" class="mut">Aucune mesure.</td></tr></tbody></table></div>
+  <p class="mut" style="margin:8px 0;font-size:13px"><b>Swap :</b> un navigateur n’a pas accès au swap ni à la RAM totale du système (et le WASM est limité à 2 Go), il ne peut donc pas le mesurer. Les niveaux sont une <i>estimation</i> déduite des sauts de latence. Valeurs exactes sous Linux :</p>
+  <p class="mut" style="margin:8px 0 4px;font-size:13px">Commande tout-en-un (copie sa sortie dans la zone ci-dessous) :</p>
+  <pre class="cmd">(lscpu | grep -i cache; free -h; swapon --show)</pre>
+  <textarea id="sysin" rows="6" placeholder="Colle ici la sortie de la commande ci-dessus…" style="width:100%;padding:8px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--tx);font:12px ui-monospace,Consolas,monospace"></textarea>
+  <button id="sysgo" class="sec" style="margin-top:6px">Afficher caches / RAM / swap réels</button>
+  <div id="sysout" style="margin-top:10px"></div>
+  <pre class="cmd">lscpu | grep -i cache      # tailles L1d / L1i / L2 / L3
+lscpu -C                   # cache par cœur
+free -h                    # RAM et swap
+swapon --show              # partitions / fichiers de swap
+vmstat 1 5                 # activité swap (colonnes si / so)
+sudo dmidecode -t memory   # type et fréquence de la RAM</pre>
+</div>
+
+<div class="card" id="wk" style="display:none">
+  <h2>Temps de travail par worker (dernier test multi-threads)</h2>
+  <div class="chart" id="wkchart"></div>
+  <p id="wknote" class="mut" style="margin:0;font-size:13px"></p>
+</div>
+
+<div class="card" id="sum" style="display:none">
+  <h2>Mono vs multi-threads</h2>
+  <div id="sumbody"></div>
+</div>
+
+<div class="card">
+  <h2>Résultats</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Algorithme</th><th class="n">N</th><th class="n">Premiers</th><th class="n">Temps (ms)</th><th style="width:18%"></th><th class="n">Gain vs seg. mono</th><th>Vérif.</th></tr></thead>
+    <tbody id="res"><tr><td colspan="7" class="mut">Aucun résultat.</td></tr></tbody>
+  </table></div>
+</div>
+<div class="card" id="sec-export">
+  <h2>Exporter et transférer les résultats (CSV / JSON)</h2>
+  <button id="exp-csv">Télécharger CSV</button> <button id="exp-json">Télécharger JSON</button> <span id="st6" class="mut" style="margin-left:10px"></span>
+  <p class="mut" style="margin:10px 0 0;font-size:13px">Le CSV (séparateur « ; ») contient les cribles, la somme, les tris et la mémoire ; le JSON ajoute la config machine, le benchmark par taille et le journal.</p>
+  <h2 style="margin-top:16px">Transfert écran → caméra avec Decimen (sans réseau entre les appareils)</h2>
+  <ol style="margin:6px 0 10px;padding-left:20px;font-size:14px">
+    <li>Clique sur <b>Copier le JSON</b> (ou le CSV) ci-dessous.</li>
+    <li>Ouvre <b>Decimen — envoyer</b>, passe en mode <b>Text snippet</b> et colle (Ctrl+V). Pour un fichier, choisis plutôt le fichier téléchargé.</li>
+    <li>Sur l’autre appareil, ouvre <b>Decimen — recevoir</b>, lance la caméra et filme l’écran.</li>
+  </ol>
+  <button id="cp-json">Copier le JSON</button> <button id="cp-csv" class="sec">Copier le CSV</button>
+  <a href="https://decimen.app/send/" target="_blank" rel="noopener"><button class="sec" type="button">Decimen — envoyer ↗</button></a>
+  <a href="https://decimen.app/receive/" target="_blank" rel="noopener"><button class="sec" type="button">Decimen — recevoir ↗</button></a>
+  <p class="mut" style="margin:10px 0 0;font-size:13px">Decimen est un projet tiers (<a href="https://github.com/bashalarmistalt/decimen-optical-transfer" target="_blank" rel="noopener">code source, licence AGPL-3.0</a>) qui reste utilisable hors ligne après une première visite. Le transfert n’est <b>pas chiffré</b> : quiconque voit l’écran peut lire les données — ne transfère pas de secrets (ici, des résultats de benchmark, ça ne pose pas de problème). Si un lien Decimen ne s’ouvre pas, passe par <a href="https://decimen.app/" target="_blank" rel="noopener">decimen.app</a>.</p>
+</div>
+
+<details class="card" id="logbox" open>
+  <summary>Journal des programmes (<span id="logn">0</span> lignes)</summary>
+  <div class="logbar"><button class="sec" id="logcpy">Copier</button><button class="sec" id="logdl">Télécharger .txt</button><button class="sec" id="logclr">Vider</button></div>
+  <pre id="log"></pre>
+</details>
+</main>
+
+<script>
+const NAMES={eratosthene:'Eratosthène',wheel30:'Wheel mod 30',sundaram:'Sundaram',segment:'Segmenté multi-threads'};
+const KNOWN={10:4,100:25,1e3:168,1e4:1229,1e5:9592,1e6:78498,1e7:664579,1e8:5761455,1e9:50847534,1e10:455052511,1e11:4118054813};
+const MAX_MONO=1.5e9, MAX_SEG=1e11;
+const $=s=>document.querySelector(s);
+const LOG=[];
+const EXP={sieve:[],somme:[],sort:[],memory:[],memLevels:null,bench:null};
+function log(level,msg){
+  const t=new Date(),ts=t.toLocaleTimeString('fr-FR')+'.'+String(t.getMilliseconds()).padStart(3,'0');
+  const line=`[${ts}] ${level.padEnd(5)} ${msg}`;LOG.push(line);
+  const el=$('#log');el.textContent+=line+'\n';el.scrollTop=el.scrollHeight;$('#logn').textContent=LOG.length;
+  (level==='ERROR'?console.error:console.log)(line);
+}
+window.addEventListener('error',e=>log('ERROR','Erreur JS : '+e.message));
+window.addEventListener('unhandledrejection',e=>log('ERROR','Promesse rejetée : '+(e.reason&&e.reason.message||e.reason)));
+
+// ---------- Config machine ----------
+let cfgData={};
+function timerRes(){let min=Infinity;const end=performance.now()+15;for(let i=0;i<200&&performance.now()<end;i++){const a=performance.now();let b=a;while(b===a&&performance.now()-a<5)b=performance.now();if(b>a)min=Math.min(min,b-a)}return min===Infinity?0:min}
+const withTimeout=(p,ms=1200)=>Promise.race([Promise.resolve(p).catch(()=>null),new Promise(r=>setTimeout(()=>r(null),ms))]);
+async function showConfig(){
+  const rows=[];
+  const sec=t=>rows.push(['§',t]);
+  const add=(k,v)=>{rows.push([k,v]);cfgData[k]=v};
+  const wv=b=>WebAssembly.validate(new Uint8Array(b));
+
+  const paint=()=>{$('#cfg').innerHTML=rows.map(([k,v])=>k==='§'?`<div class="kv" style="grid-column:1/-1;font-weight:600;border-bottom:1px solid var(--bd);margin-top:8px"><span style="color:var(--tx)">${v}</span><span></span></div>`
+    :`<div class="kv"><span>${k}</span><span>${v}</span></div>`).join('');};
+  sec('Processeur');
+  add('Threads logiques',navigator.hardwareConcurrency??'inconnu');
+  const uad=navigator.userAgentData;let h={};
+  if(uad){try{h=(await withTimeout(uad.getHighEntropyValues(['architecture','bitness','model','platformVersion','fullVersionList','wow64'])))||{}}catch(e){}}
+  add('Architecture',uad?((h.architecture||'?')+(h.bitness?' · '+h.bitness+' bits':'')):(navigator.platform||'?'));
+  add('Mémoire vive (approx., max 8 Go)',navigator.deviceMemory?navigator.deviceMemory+' Go':'non exposée');
+  add('Modèle CPU','non exposé par les navigateurs (voir GPU ci-dessous pour un indice)');
+  const t=timerRes();add('Résolution du chronomètre',t<0.001?'<1 µs':t<1?(t*1000).toFixed(0)+' µs':t.toFixed(1)+' ms');
+
+  paint();   // affichage immédiat, le reste (GPU, batterie…) arrive ensuite
+  sec('GPU');
+  let gpuStr='';
+  try{const gl=document.createElement('canvas').getContext('webgl');const x=gl.getExtension('WEBGL_debug_renderer_info');
+    gpuStr=x?gl.getParameter(x.UNMASKED_RENDERER_WEBGL):'non exposé';
+    add('WebGL (rendu)',gpuStr);if(x)add('WebGL (vendeur)',gl.getParameter(x.UNMASKED_VENDOR_WEBGL));
+    add('WebGL (texture max)',gl.getParameter(gl.MAX_TEXTURE_SIZE));
+  }catch(e){add('WebGL','non exposé')}
+  try{if(navigator.gpu){const ad=await withTimeout(navigator.gpu.requestAdapter());if(ad){const i=ad.info||{};
+    add('WebGPU',[i.vendor,i.architecture,i.device,i.description].filter(Boolean).join(' · ')||'disponible');}}else add('WebGPU','non disponible')}catch(e){}
+  if(/krackan/i.test(gpuStr))add('Famille probable (déduite du GPU)','AMD Krackan Point (Ryzen AI 300)');
+  else if(/strix/i.test(gpuStr))add('Famille probable (déduite du GPU)','AMD Strix Point/Halo (Ryzen AI 300/Max)');
+
+  sec('Navigateur');
+  if(uad){add('Navigateur',(h.fullVersionList||uad.brands||[]).filter(b=>!/Not.?A/i.test(b.brand)).map(b=>b.brand+' '+b.version).join(' · '));
+    add('Système',uad.platform+' '+(h.platformVersion||''));add('Mobile',uad.mobile?'oui':'non')}
+  else add('Navigateur',navigator.userAgent.replace(/^Mozilla\/5.0 /,'').slice(0,90));
+  add('Langues',(navigator.languages||[navigator.language]).join(', '));
+  add('Fuseau horaire',Intl.DateTimeFormat().resolvedOptions().timeZone);
+  add('Écran',screen.width+'×'+screen.height+' @'+(devicePixelRatio||1)+'x · '+screen.colorDepth+' bits');
+  if(performance.memory)add('Tas JS (limite)',(performance.memory.jsHeapSizeLimit/2**30).toFixed(1)+' Go');
+  const c=navigator.connection;if(c)add('Réseau',[c.effectiveType,c.downlink&&c.downlink+' Mb/s',c.rtt!=null&&c.rtt+' ms'].filter(Boolean).join(' · '));
+  try{if(navigator.getBattery){const bt=await withTimeout(navigator.getBattery());if(bt)add('Batterie',Math.round(bt.level*100)+' % · '+(bt.charging?'en charge':'sur batterie (CPU possiblement bridé)'))}}catch(e){}
+
+  sec('WebAssembly');
+  add('SIMD',wv([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11])?'oui':'non');
+  add('BigInt ↔ i64',typeof BigInt!=='undefined'?'oui':'non');
+  let shm=false;try{new WebAssembly.Memory({initial:1,maximum:1,shared:true});shm=true}catch(e){}
+  add('Mémoire partagée (threads WASM)',(shm&&typeof SharedArrayBuffer!=='undefined'&&crossOriginIsolated)?'oui':'non — on utilise des workers indépendants');
+  add('Isolation cross-origin',crossOriginIsolated?'oui':'non');
+
+  paint();
+  log('INFO','Config détectée : '+Object.entries(cfgData).filter(([k])=>/Threads|Architecture|WebGL \(rendu\)|Navigateur|SIMD/.test(k)).map(([k,v])=>k+'='+v).join(' | '));
+  const hc=navigator.hardwareConcurrency;if(hc){$('#thr').value=hc;$('#thr2').value=hc}
+}
+$('#cpy').onclick=async()=>{try{await navigator.clipboard.writeText(JSON.stringify(cfgData,null,2));$('#cpy').textContent='Copié ✓'}catch(e){$('#cpy').textContent='Copie impossible'}setTimeout(()=>$('#cpy').textContent='Copier la config (JSON)',1500)};
+
+// ---------- Exécution ----------
+const mk=()=>new Worker('worker.js');
+function once(msg){return new Promise((ok,ko)=>{const w=mk();
+  w.onmessage=e=>{w.terminate();e.data.error?ko(new Error(e.data.error)):ok(e.data)};
+  w.onerror=e=>{w.terminate();ko(new Error(e.message||'erreur worker'))};w.postMessage(msg)})}
+
+async function runSegment(n,threads){
+  const workers=Array.from({length:threads},mk);
+  await Promise.all(workers.map(w=>new Promise((ok,ko)=>{w.onmessage=()=>ok();w.onerror=ko;w.postMessage({warm:true})})));
+  log('DEBUG',`${threads} worker(s) prêt(s), WASM chargé`);const total=n+1,chunks=threads*8,size=Math.ceil(total/chunks),queue=[];
+  for(let lo=0;lo<total;lo+=size)queue.push([lo,Math.min(lo+size,total)]);
+  let sum=0;const busy=new Array(threads).fill(0);const t0=performance.now();
+  await Promise.all(workers.map(w=>new Promise((ok,ko)=>{
+    const next=()=>{const c=queue.shift();if(!c){w.terminate();return ok()}w.postMessage({algo:'segment',lo:c[0],hi:c[1]})};
+    w.onmessage=e=>{if(e.data.error)return ko(new Error(e.data.error));sum+=e.data.count;busy[workers.indexOf(w)]+=e.data.ms;next()};
+    w.onerror=e=>ko(new Error(e.message));next()})));
+  return{count:sum,ms:performance.now()-t0,busy};
+}
+
+let results=[];
+function render(){
+  const tb=$('#res');if(!results.length){tb.innerHTML='<tr><td colspan="7" class="mut">Aucun résultat.</td></tr>';return}
+  const mx=Math.max(...results.map(r=>r.ms));
+  tb.innerHTML=results.map(r=>{
+    const exp=KNOWN[r.n];let v='<span class="mut">—</span>';
+    if(r.error)v=`<span class="ko">${r.error}</span>`;
+    else if(exp!==undefined)v=exp===r.count?'<span class="ok">✓ correct</span>':`<span class="ko">✗ attendu ${exp}</span>`;
+    return `<tr><td>${r.label}</td><td class="n">${r.n.toLocaleString('fr-FR')}</td><td class="n">${r.error?'—':r.count.toLocaleString('fr-FR')}</td>
+    <td class="n">${r.error?'—':r.ms.toFixed(1)}</td><td>${r.error?'':`<div class="bar" style="width:${Math.max(2,100*r.ms/mx)}%"></div>`}</td><td class="n">${r.gain?`<span class="${r.gain>=1?'ok':'ko'}">×${r.gain.toFixed(2)}</span>`:'—'}</td><td>${v}</td></tr>`}).join('');
+}
+
+let history=[];
+function renderHistory(){
+  if(!history.length)return'';
+  return `<h2 style="margin-top:16px">Historique de tous les tests</h2><div class="scroll"><table>
+  <thead><tr><th class="n">#</th><th class="n">N</th><th class="n">Threads</th><th class="n">Mono (ms)</th><th class="n">Multi (ms)</th><th class="n">Gain</th><th class="n">Efficacité</th></tr></thead><tbody>`+
+  history.map(h=>`<tr><td class="n">${h.id}</td><td class="n">${h.n.toLocaleString('fr-FR')}</td><td class="n">${h.th}</td><td class="n">${h.mono.toFixed(1)}</td><td class="n">${h.multi.toFixed(1)}</td><td class="n"><span class="${h.gain>=1?'ok':'ko'}">×${h.gain.toFixed(2)}</span></td><td class="n">${h.eff.toFixed(0)} %</td></tr>`).join('')+'</tbody></table></div>';
+}
+function summary(batch,threads){
+  const g=k=>batch.find(b=>b.key===k&&!b.error);
+  const m=g('segMono'),u=g('segMulti'),e=g('eratosthene');
+  if(m)batch.forEach(b=>{if(!b.error&&b.ms>0)b.gain=m.ms/b.ms});
+  render();
+  if(!m||!u){$('#sum').style.display=history.length?'block':'none';$('#sumbody').innerHTML=renderHistory();return}
+  const sp=m.ms/u.ms,eff=sp/threads*100,fmt=x=>x.toFixed(1);
+  log('INFO',`Mono ${m.ms.toFixed(1)} ms · multi (${threads} th.) ${u.ms.toFixed(1)} ms · gain ×${sp.toFixed(2)} · efficacité ${eff.toFixed(0)} %`);history.unshift({id:history.length+1,n:m.n,th:threads,mono:m.ms,multi:u.ms,gain:sp,eff});
+  let h=`<div class="big">
+    <div><small>Mono (1 thread)</small><b>${fmt(m.ms)} ms</b></div>
+    <div><small>Multi (${threads} threads)</small><b>${fmt(u.ms)} ms</b></div>
+    <div><small>Gain</small><b class="${sp>=1?'ok':'ko'}">×${sp.toFixed(2)}</b></div>
+    <div><small>Efficacité</small><b>${eff.toFixed(0)} %</b></div>
+    <div><small>Temps gagné</small><b>${fmt(m.ms-u.ms)} ms</b></div>
+  </div>`;
+  if(e)h+=`<div class="kv"><span>Gain multi vs Eratosthène classique (mono)</span><span>×${(e.ms/u.ms).toFixed(2)}</span></div>`;
+  h+=`<p class="mut" style="margin:8px 0 0;font-size:13px">Gain = temps mono ÷ temps multi (même algorithme segmenté). Efficacité = gain ÷ nombre de threads (100 % = gain parfait). Pour un petit N, le multi peut être moins rapide : le coût de démarrage des workers domine.</p>`;
+  $('#sumbody').innerHTML=h+renderHistory();$('#sum').style.display='block';
+}
+
+$('#go').onclick=async()=>{
+  const n=Math.floor(Number($('#n').value.replace(/[\s_]/g,'')));
+  const threads=Math.max(1,Math.min(64,parseInt($('#thr').value)||1));
+  if(!Number.isFinite(n)||n<0){$('#st').textContent='N invalide.';return}
+  const algs=[...document.querySelectorAll('.alg:checked')].map(e=>e.value);
+  $('#go').disabled=true;$('#sum').style.display='none';
+  log('INFO',`=== Cribles : N=${n.toLocaleString('fr-FR')}, threads=${threads}, algos=${algs.join(', ')||'aucun'} ===`);
+  const batch=[];
+  const push=r=>{batch.push(r);if(!r.error)EXP.sieve.push({algo:r.label,n:r.n,premiers:r.count,temps_ms:+r.ms.toFixed(2)});log(r.error?'ERROR':'OK',r.error?`${r.label} : ${r.error}`:`${r.label} → ${r.count.toLocaleString('fr-FR')} premiers en ${r.ms.toFixed(1)} ms`+(KNOWN[r.n]!==undefined?(KNOWN[r.n]===r.count?' (vérifié ✓)':` (ERREUR : attendu ${KNOWN[r.n]})`):''));results=[r,...results];render()};
+  const jobs=[];
+  for(const a of algs){
+    if(a==='segment'){
+      jobs.push({a,label:'Segmenté — mono (1 th.)',th:1,key:'segMono'});
+      if(threads>1)jobs.push({a,label:`Segmenté — multi (${threads} th.)`,th:threads,key:'segMulti'});
+    }else jobs.push({a,label:NAMES[a]+' — mono',key:a});
+  }
+  for(const j of jobs){
+    $('#st').textContent=`Calcul : ${j.label}…`;log('START',j.label);
+    try{
+      if(j.a==='segment'){
+        if(n>MAX_SEG)throw new Error('N trop grand (max '+MAX_SEG.toExponential(0)+')');
+        const r=await runSegment(n,j.th);push({label:j.label,key:j.key,n,...r});if(j.th>1)showWorkers('Cribles segmenté',r.busy,r.ms);
+      }else{
+        if(n>MAX_MONO)throw new Error('N trop grand pour ce crible (max '+MAX_MONO.toExponential(1)+', mémoire)');
+        const r=await once({algo:j.a,n});if(r.count<0)throw new Error('mémoire insuffisante');
+        push({label:j.label,key:j.key,n,...r});
+      }
+    }catch(e){push({label:j.label,key:j.key,n,error:e.message,ms:0,count:0})}
+  }
+  summary(batch,threads);
+  const good=batch.filter(b=>!b.error),counts=new Set(good.map(b=>b.count));
+  $('#st').textContent=good.length>1?(counts.size===1?'Terminé — tous les résultats concordent ✓':'Terminé — ATTENTION : résultats différents'):'Terminé.';
+  $('#go').disabled=false;
+};
+$('#clr').onclick=()=>{results=[];history=[];render();$('#sum').style.display='none';$('#st').textContent=''};
+async function runPool(algo,total,threads,chunk){
+  const ws=Array.from({length:threads},mk);
+  await Promise.all(ws.map(w=>new Promise((ok,ko)=>{w.onmessage=()=>ok();w.onerror=ko;w.postMessage({warm:true})})));
+  log('DEBUG',`${threads} worker(s) prêt(s), WASM chargé`);const nch=Math.ceil(total/chunk),res=new Float64Array(nch),busy=new Array(threads).fill(0);let nxt=0;
+  const t0=performance.now();
+  await Promise.all(ws.map(w=>new Promise((ok,ko)=>{
+    const next=()=>{if(nxt>=nch){w.terminate();return ok()}const i=nxt++;w.postMessage({algo,id:i,lo:i*chunk,hi:Math.min((i+1)*chunk,total)})};
+    w.onmessage=e=>{if(e.data.error)return ko(new Error(e.data.error));res[e.data.id]=e.data.count;busy[ws.indexOf(w)]+=e.data.ms;next()};
+    w.onerror=e=>ko(new Error(e.message));next()})));
+  const ms=performance.now()-t0;let v=0;for(const x of res)v+=x;   // somme dans l'ordre des blocs : résultat identique quel que soit le nb de threads
+  return{value:v,ms,busy};
+}
+$('#go2').onclick=async()=>{
+  const nM=Number($('#n2').value.replace(/[\s_]/g,''));
+  const th=Math.max(1,Math.min(64,parseInt($('#thr2').value)||1));
+  if(!(nM>0)||nM>20000){$('#st2').textContent='N invalide (1 à 20000 millions).';return}
+  const n=Math.floor(nM*1e6),chunk=1<<21;
+  $('#go2').disabled=true;$('#out2').innerHTML='';
+  log('INFO',`=== Somme : N=${nM} millions, threads=${th} ===`);
+  try{
+    $('#st2').textContent='Calcul mono (1 thread)…';log('START','Somme mono (1 thread)');const m=await runPool('somme',n,1,chunk);log('OK',`Somme mono → ${m.value.toPrecision(15)} en ${m.ms.toFixed(1)} ms`);
+    let u=null;if(th>1){$('#st2').textContent=`Calcul multi (${th} threads)…`;log('START',`Somme multi (${th} threads)`);u=await runPool('somme',n,th,chunk);showWorkers('Somme',u.busy,u.ms);log('OK',`Somme multi → ${u.value.toPrecision(15)} en ${u.ms.toFixed(1)} ms · gain ×${(m.ms/u.ms).toFixed(2)} · ${m.value===u.value?'résultat identique ✓':'RÉSULTAT DIFFÉRENT ✗'}`)}
+    const f=x=>x.toFixed(1);
+    let h=`<div class="big"><div><small>WASM mono</small><b>${f(m.ms)} ms</b></div>`;
+    if(u){const sp=m.ms/u.ms;h+=`<div><small>WASM multi (${th} th.)</small><b>${f(u.ms)} ms</b></div>
+      <div><small>Gain</small><b class="${sp>=1?'ok':'ko'}">×${sp.toFixed(2)}</b></div>
+      <div><small>Réduction du temps</small><b>${(100*(1-u.ms/m.ms)).toFixed(0)} %</b></div>
+      <div><small>Efficacité</small><b>${(100*sp/th).toFixed(0)} %</b></div>`}
+    h+='</div>';
+    if(u)h+=`<div class="kv"><span>Résultat identique mono / multi</span><span class="${m.value===u.value?'ok':'ko'}">${m.value===u.value?'✓ identique (bit à bit)':'✗ différent'}</span></div>`;
+    h+=`<div class="kv"><span>Somme calculée</span><span>${m.value.toPrecision(15)}</span></div>`;
+    EXP.somme.push({n,threads:th,mono_ms:m.ms,multi_ms:u?u.ms:null,gain:u?m.ms/u.ms:null,somme:m.value});
+    $('#out2').innerHTML=h;$('#st2').textContent='Terminé.';
+  }catch(e){$('#st2').textContent='Erreur : '+e.message;log('ERROR','Somme : '+e.message)}
+  $('#go2').disabled=false;
+};
+
+// ---------- Graphiques SVG ----------
+const PAL=['#3b5bdb','#e8590c','#2b8a3e','#9c36b5'],GREY='#adb5bd';
+const fmtNum=x=>x>=100?x.toFixed(0):x.toFixed(1);
+const fmtSize=b=>b>=2**30?(b/2**30)+' Go':b>=2**20?(b/2**20)+' Mo':(b/1024)+' Ko';
+const svgEl=(w,h,i)=>`<svg viewBox="0 0 ${w} ${h}" role="img" style="width:100%;height:auto;font:11px system-ui,sans-serif">${i}</svg>`;
+function niceTicks(lo,hi,n=5){const raw=(hi-lo)/n||1,st=Math.pow(10,Math.floor(Math.log10(raw)));let step=st;for(const m of[1,2,5,10]){step=st*m;if((hi-lo)/step<=n)break}const o=[];for(let v=Math.ceil(lo/step)*step;v<=hi+1e-9;v+=step)o.push(+v.toPrecision(12));return o}
+const legendHtml=ss=>'<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;margin:4px 0">'+ss.map(s=>`<span><span style="display:inline-block;width:10px;height:10px;background:${s.c};border-radius:2px;margin-right:4px"></span>${s.name}</span>`).join('')+'</div>';
+function lineChart(el,{labels,series,ylog,unit}){
+  const W=720,H=280,L=58,R=14,T=14,B=40,vals=series.flatMap(s=>s.vals).filter(v=>v>0);
+  if(!vals.length){el.innerHTML='';return}
+  const lo=Math.min(...vals),hi=Math.max(...vals),f=ylog?Math.log:(v=>v),a=ylog?f(lo/1.3):0,b=f(hi*1.15);
+  const X=i=>L+i*(W-L-R)/Math.max(1,labels.length-1),Y=v=>H-B-(f(v)-a)/(b-a)*(H-B-T);
+  const ticks=ylog?[0.5,1,2,5,10,20,50,100,200,500,1000].filter(t=>t>=lo/1.3&&t<=hi*1.15):niceTicks(0,hi*1.15);
+  let g=ticks.map(t=>`<line x1="${L}" x2="${W-R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--bd)"/><text x="${L-6}" y="${Y(t)+4}" text-anchor="end" fill="var(--mut)">${t}</text>`).join('');
+  g+=labels.map((lb,i)=>`<text x="${X(i)}" y="${H-B+16}" text-anchor="middle" fill="var(--mut)">${lb}</text>`).join('');
+  g+=`<text x="${L}" y="10" fill="var(--mut)">${unit}</text>`;
+  series.forEach(s=>{g+=`<polyline points="${s.vals.map((v,i)=>v>0?X(i)+','+Y(v):'').filter(Boolean).join(' ')}" fill="none" stroke="${s.c}" stroke-width="2.2"/>`+s.vals.map((v,i)=>v>0?`<circle cx="${X(i)}" cy="${Y(v)}" r="3" fill="${s.c}"><title>${labels[i]} : ${fmtNum(v)} ${unit}</title></circle>`:'').join('')});
+  el.innerHTML=(series.length>1?legendHtml(series):'')+svgEl(W,H,g);
+}
+function barChart(el,{items,unit='ms',legendS}){
+  const W=720,H=280,L=58,R=14,T=16,B=44,tot=items.map(it=>it.segs.reduce((a,s)=>a+s.v,0)),hi=Math.max(...tot,1e-9)*1.15;
+  const Y=v=>H-B-v/hi*(H-B-T),step=(W-L-R)/items.length,bw=Math.min(64,step*0.62);
+  let g=niceTicks(0,hi).map(t=>`<line x1="${L}" x2="${W-R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--bd)"/><text x="${L-6}" y="${Y(t)+4}" text-anchor="end" fill="var(--mut)">${t}</text>`).join('');
+  items.forEach((it,i)=>{let acc=0;const x=L+step*i+(step-bw)/2;
+    it.segs.forEach(s=>{g+=`<rect x="${x}" y="${Y(acc+s.v)}" width="${bw}" height="${Math.max(0,Y(acc)-Y(acc+s.v))}" fill="${s.c}" rx="2"><title>${it.label} : ${fmtNum(s.v)} ${unit}</title></rect>`;acc+=s.v});
+    g+=`<text x="${x+bw/2}" y="${Y(acc)-4}" text-anchor="middle" fill="var(--tx)">${fmtNum(acc)}</text><text x="${x+bw/2}" y="${H-B+16}" text-anchor="middle" fill="var(--mut)">${it.label}</text>`});
+  g+=`<text x="${L}" y="10" fill="var(--mut)">${unit}</text>`;
+  el.innerHTML=(legendS?legendHtml(legendS):'')+svgEl(W,H,g);
+}
+function showWorkers(title,busy,wall){
+  if(!busy||!busy.length)return;
+  $('#wk').style.display='block';
+  barChart($('#wkchart'),{items:busy.map((b,i)=>({label:'W'+(i+1),segs:[{v:b,c:PAL[0]},{v:Math.max(0,wall-b),c:GREY}]})),legendS:[{name:'travail',c:PAL[0]},{name:'inactif / attente',c:GREY}]});
+  const sum=busy.reduce((a,b)=>a+b,0),use=100*sum/(wall*busy.length),mm=Math.max(...busy)/Math.max(1e-9,Math.min(...busy));
+  $('#wknote').textContent=`${title} : temps total ${wall.toFixed(1)} ms · travail cumulé ${sum.toFixed(1)} ms · utilisation moyenne ${use.toFixed(0)} % · écart max/min ${mm.toFixed(2)}`;
+  log('INFO',`Workers (${title}) : utilisation ${use.toFixed(0)} % · max/min ${mm.toFixed(2)} · travail par worker (ms) = ${busy.map(x=>x.toFixed(0)).join(', ')}`);
+}
+function call(w,msg,tr){return new Promise((ok,ko)=>{w.onmessage=e=>e.data.error?ko(new Error(e.data.error)):ok(e.data);w.onerror=e=>ko(new Error(e.message||'erreur worker'));w.postMessage(msg,tr||[])})}
+
+// ---------- Tri ----------
+const lowerBound=(arr,v)=>{let lo=0,hi=arr.length;while(lo<hi){const m=(lo+hi)>>1;if(arr[m]<v)lo=m+1;else hi=m}return lo};
+const isSortedArr=a=>{for(let i=1;i<a.length;i++)if(a[i-1]>a[i])return false;return true};
+// Fusion parallèle (comme TriTableau.hpp v2) : passe par passe, chaque paire est découpée en tranches
+// indépendantes (bornes trouvées par recherche dichotomique) fusionnées par des workers différents.
+async function parallelMerge(pool,arrs){
+  while(arrs.length>1){
+    const nbPairs=Math.floor(arrs.length/2),tpp=Math.max(1,Math.floor(pool.length/nbPairs)),out=[],jobs=[];
+    for(let p=0;p+1<arrs.length;p+=2){
+      const A=arrs[p],B=arrs[p+1],R=new Float64Array(A.length+B.length);out.push(R);
+      for(let t=0;t<tpp;t++){
+        const aS=Math.floor(t*A.length/tpp),aE=Math.floor((t+1)*A.length/tpp);
+        const bS=t===0?0:lowerBound(B,A[aS]),bE=t===tpp-1?B.length:lowerBound(B,A[aE]);
+        jobs.push({A:A.subarray(aS,aE),B:B.subarray(bS,bE),R,off:aS+bS});
+      }
+    }
+    if(arrs.length%2)out.push(arrs[arrs.length-1]);
+    let nxt=0;
+    await Promise.all(pool.map(async w=>{
+      while(nxt<jobs.length){const j=jobs[nxt++],a=j.A.slice().buffer,b=j.B.slice().buffer;
+        const r=await call(w,{algo:'merge2',a,b},[a,b]);j.R.set(new Float64Array(r.buf),j.off)}}));
+    arrs=out;
+  }
+  return arrs[0];
+}
+async function runSort(n,T,mode,pool){
+  const ws=pool?pool.slice(0,T):Array.from({length:T},mk),per=Math.ceil(n/T);
+  try{
+    await Promise.all(ws.map((w,i)=>call(w,{algo:'sortprep',lo:i*per,hi:Math.min(n,(i+1)*per)})));   // génération non chronométrée
+    const t0=performance.now();
+    const rs=await Promise.all(ws.map(w=>call(w,{algo:'sortexec',mode,send:T>1})));
+    const t1=performance.now();
+    let mergeMs=0,ok=rs.every(r=>r.count===1),total=t1-t0,res=null;
+    if(T>1){res=await parallelMerge(ws,rs.map(r=>new Float64Array(r.buf)));total=performance.now()-t0;mergeMs=performance.now()-t1;ok=ok&&res.length===n&&isSortedArr(res)}
+    return{sortMs:t1-t0,mergeMs,total,busy:rs.map(r=>r.ms),ok};
+  }finally{if(!pool)ws.forEach(w=>w.terminate())}
+}
+$('#gosort').onclick=async()=>{
+  const nM=Number($('#n3').value.replace(/[\s_]/g,''));
+  if(!(nM>0)||nM>60){$('#st3').textContent='N invalide (1 à 60 millions).';return}
+  const n=Math.floor(nM*1e6),hw=navigator.hardwareConcurrency||4;
+  $('#gosort').disabled=true;log('INFO',`=== Tri : N=${nM} millions de réels ===`);
+  const plan=[{lab:'QuickSort mono',sh:'Quick 1',T:1,mode:0},{lab:'std::sort mono',sh:'STL 1',T:1,mode:1}];
+  for(let t=2;t<=hw;t+=2)plan.push({lab:`QuickSort ${t} threads`,sh:t+' th.',T:t,mode:0});
+  const rows=[];
+  try{
+    for(const p of plan){
+      $('#st3').textContent=`${p.lab}…`;log('START','Tri '+p.lab);
+      const r=await runSort(n,p.T,p.mode);rows.push({...p,...r});
+      log(r.ok?'OK':'ERROR',`Tri ${p.lab} → ${r.total.toFixed(1)} ms (tri ${r.sortMs.toFixed(1)} + fusion ${r.mergeMs.toFixed(1)}) · ${r.ok?'trié ✓':'NON TRIÉ ✗'}`);
+    }
+    const tMono=rows[0].total,tStl=rows[1].total;
+    EXP.sort=rows.map(r=>({algo:r.lab,n,threads:r.T,tri_ms:r.sortMs,fusion_ms:r.mergeMs,total_ms:r.total,ok:r.ok}));
+    $('#sorthead').innerHTML='<tr><th>Algorithme</th><th class="n">Tri (ms)</th><th class="n">Fusion (ms)</th><th class="n">Total (ms)</th><th class="n">× vs STL</th><th class="n">× vs Quick mono</th><th class="n">Théorique</th><th>Vérif.</th></tr>';
+    $('#sorttab').innerHTML=rows.map(r=>`<tr><td>${r.lab}</td><td class="n">${r.sortMs.toFixed(1)}</td><td class="n">${r.mergeMs?r.mergeMs.toFixed(1):'—'}</td><td class="n"><b>${r.total.toFixed(1)}</b></td><td class="n">${(tStl/r.total).toFixed(2)}</td><td class="n">${(tMono/r.total).toFixed(2)}</td><td class="n">${r.T>1?'×'+r.T:'—'}</td><td>${r.ok?'<span class="ok">✓ trié</span>':'<span class="ko">✗ non trié</span>'}</td></tr>`).join('');
+    barChart($('#sortchart'),{items:rows.map(r=>({label:r.sh,segs:[{v:r.sortMs,c:PAL[0]},{v:r.mergeMs,c:PAL[1]}]})),legendS:[{name:'tri (parallèle, envoi inclus)',c:PAL[0]},{name:'fusion (séquentielle)',c:PAL[1]}]});
+    const best=rows.slice(2).sort((a,b)=>a.total-b.total)[0];
+    if(best)showWorkers(`Tri ${best.T} threads`,best.busy,best.total);
+    $('#st3').textContent='Terminé.';
+  }catch(e){$('#st3').textContent='Erreur : '+e.message;log('ERROR','Tri : '+e.message)}
+  $('#gosort').disabled=false;
+};
+
+// ---------- Hiérarchie mémoire ----------
+function median(a){const b=[...a].sort((x,y)=>x-y),m=b.length>>1;return b.length%2?b[m]:(b[m-1]+b[m])/2}
+function analyzeMem(sizes,lat,bw){
+  const jumps=[];for(let i=1;i<lat.length;i++)jumps.push({i,r:lat[i]/lat[i-1]});
+  const cut=jumps.filter(j=>j.r>1.25).sort((x,y)=>y.r-x.r).slice(0,3).map(j=>j.i).sort((x,y)=>x-y);
+  const cuts=[0,...cut,lat.length],names=cut.length===3?['L1','L2','L3','RAM']:cut.length===2?['L1','L2 / L3','RAM']:cut.length===1?['Cache','RAM']:['Mémoire'];
+  const l1=median(lat.slice(0,cuts[1]));
+  return names.map((nm,k)=>{const a=cuts[k],b=cuts[k+1],ln=median(lat.slice(a,b));
+    return{nm,size:k===names.length-1&&names.length>1?'au-delà de ≈ '+fmtSize(sizes[a-1]):'jusqu’à ≈ '+fmtSize(sizes[b-1]),ns:ln,x:ln/l1,bw:median(bw.slice(a,b))}});
+}
+$('#gomem').onclick=async()=>{
+  const maxB=Number($('#memmax').value),sizes=[];for(let b=4096;b<=maxB;b*=2)sizes.push(b);
+  const lat=[],bw=[],labels=sizes.map(fmtSize);
+  $('#gomem').disabled=true;log('INFO',`=== Hiérarchie mémoire : 4 Ko → ${fmtSize(maxB)} ===`);
+  const w=mk();
+  try{
+    for(const b of sizes){
+      $('#st4').textContent=`Mesure ${fmtSize(b)}…`;
+      const r=await call(w,{algo:'mem',bytes:b});lat.push(r.ns);bw.push(r.bw);
+      log('OK',`Mémoire ${fmtSize(b).padEnd(7)} → latence ${r.ns.toFixed(2)} ns · lecture ${r.bw.toFixed(1)} Go/s`);
+      lineChart($('#memlat'),{labels:labels.slice(0,lat.length),series:[{name:'latence',c:PAL[0],vals:lat}],ylog:true,unit:'ns'});
+      lineChart($('#membw'),{labels:labels.slice(0,bw.length),series:[{name:'bande passante',c:PAL[2],vals:bw}],unit:'Go/s'});
+    }
+    const lv=analyzeMem(sizes,lat,bw);EXP.memory=sizes.map((b,i)=>({bytes:b,lat_ns:lat[i],bw_gbs:bw[i]}));EXP.memLevels=lv;
+    $('#memtab').innerHTML=lv.map(l=>`<tr><td><b>${l.nm}</b></td><td>${l.size}</td><td class="n">${l.ns.toFixed(2)}</td><td class="n">×${l.x.toFixed(1)}</td><td class="n">${l.bw.toFixed(1)}</td></tr>`).join('')+'<tr><td><b>Swap</b></td><td colspan=\"4\" class=\"mut\">non mesurable depuis un navigateur — colle la sortie Linux ci-dessous pour l’afficher</td></tr>';
+    log('INFO','Niveaux estimés : '+lv.map(l=>`${l.nm} ${l.ns.toFixed(1)} ns (${l.size})`).join(' | '));
+    $('#st4').textContent='Terminé.';
+  }catch(e){$('#st4').textContent='Erreur : '+e.message;log('ERROR','Mémoire : '+e.message)}
+  w.terminate();$('#gomem').disabled=false;
+};
+
+// ---------- Vraies valeurs Linux (collées par l'utilisateur) ----------
+function humanBytes(v,u){const k={k:1024,m:2**20,g:2**30,t:2**40}[(u||'')[0]?.toLowerCase()]||1;return parseFloat(String(v).replace(',','.'))*k}
+const fmtB=b=>b>=2**30?(b/2**30).toFixed(1)+' Go':b>=2**20?(b/2**20).toFixed(0)+' Mo':(b/1024).toFixed(0)+' Ko';
+$('#sysgo').onclick=()=>{
+  const t=$('#sysin').value,rows=[],items=[];
+  for(const m of t.matchAll(/^\s*(?:Cache\s+)?(L[123][di]?)(?:\s+cache)?\s*:\s*([\d.,]+)\s*([KMGT])i?[BbOo]?\b([^\n]*)/gim)){
+    const b=humanBytes(m[2],m[3]),inst=(m[4].match(/\((\d+)\s/)||[])[1];
+    rows.push([m[1].toUpperCase().replace('D','d').replace('I','i')+' (réel)',fmtB(b)+(inst?` au total · ${fmtB(b/inst)} par instance (${inst})`:'')]);
+  }
+  const pm=t.match(/^\s*(?:Mem|Mémoire)\s*:\s+(\S+)\s+(\S+)\s+(\S+)/im),ps=t.match(/^\s*(?:Swap|[ÉEée]change)\s*:\s+(\S+)\s+(\S+)\s+(\S+)/im);
+  const pv=x=>{const m=String(x).match(/([\d.,]+)\s*([KMGT]?)/i);return m?humanBytes(m[1],m[2]):0};
+  if(pm){const tot=pv(pm[1]),used=pv(pm[2]);rows.push(['RAM',`${fmtB(tot)} total · ${fmtB(used)} utilisée`]);items.push({label:'RAM',segs:[{v:used/2**30,c:PAL[0]},{v:Math.max(0,tot-used)/2**30,c:GREY}]})}
+  if(ps){const tot=pv(ps[1]),used=pv(ps[2]);rows.push(['Swap',tot?`${fmtB(tot)} total · ${fmtB(used)} utilisé (${(100*used/tot).toFixed(0)} %)`:'aucun swap configuré']);if(tot)items.push({label:'Swap',segs:[{v:used/2**30,c:PAL[1]},{v:Math.max(0,tot-used)/2**30,c:GREY}]})}
+  if(!rows.length){$('#sysout').innerHTML='<span class="ko">Rien reconnu : colle la sortie complète de la commande.</span>';return}
+  $('#sysout').innerHTML=rows.map(([k,v])=>`<div class="kv"><span>${k}</span><span>${v}</span></div>`).join('')+'<div class="chart" id="syschart"></div>';
+  if(items.length)barChart($('#syschart'),{items,unit:'Go',legendS:[{name:'utilisé',c:PAL[0]},{name:'libre',c:GREY}]});
+  log('INFO','Valeurs Linux : '+rows.map(r=>r.join(' = ')).join(' | '));
+};
+
+// ---------- Analyse automatique au chargement (en arrière-plan) ----------
+const waitIdle=sel=>new Promise(r=>{const t=setInterval(()=>{if(!$(sel).disabled){clearInterval(t);r()}},120)});
+let autoBusy=false;
+async function autoRun(){
+  if(autoBusy)return;autoBusy=true;$('#rerun').disabled=true;
+  const steps=[['Hiérarchie mémoire','#gomem'],['Tri','#gosort'],['Somme','#go2'],['Cribles','#go']];
+  log('INFO','=== Analyse complète (lancée par l’utilisateur) ===');
+  for(let i=0;i<steps.length;i++){
+    $('#auto').textContent=`Analyse : étape ${i+1}/${steps.length} — ${steps[i][0]}…`;
+    $(steps[i][1]).click();await new Promise(r=>setTimeout(r,60));await waitIdle(steps[i][1]);
+  }
+  $('#auto').textContent='Analyse terminée — change les paramètres et relance chaque carte à volonté.';
+  $('#rerun').disabled=false;autoBusy=false;
+}
+$('#rerun').onclick=autoRun;
+
+// ---------- Benchmark par taille ----------
+const BPAL=['#3b5bdb','#e8590c','#2b8a3e','#9c36b5','#0c8599','#c2255c'];
+const fmtN=n=>n>=1e6?(n/1e6)+'M':(n/1e3)+'k';
+function benchCsv(bx){
+  const h=['n','Mo','mono_us','mono_ns_par_elt','mono_ns_par_elt_log2n','stl_us'];bx.cores.forEach(c=>h.push('t'+c+'_us','acc'+c));
+  const f=x=>x.toFixed(2);
+  return [h.join(';'),...bx.rows.map(r=>[r.n,f(r.mo),f(r.mono),f(r.nsElt),f(r.nsEltLog),f(r.stl),...bx.cores.flatMap(c=>[f(r.multi[c].us),f(r.multi[c].acc)])].join(';'))].join('\n')+'\n';
+}
+function renderBench(bx){
+  const {rows,cores}=bx,labels=rows.map(r=>fmtN(r.n));
+  lineChart($('#benchns'),{labels,series:[{name:'QuickSort mono',c:BPAL[0],vals:rows.map(r=>r.nsElt)},{name:'std::sort mono',c:BPAL[1],vals:rows.map(r=>r.stl*1000/r.n)}],unit:'ns / élément'});
+  if(cores.length)lineChart($('#benchacc'),{labels,series:cores.map((c,i)=>({name:c+' threads',c:BPAL[(i+2)%BPAL.length],vals:rows.map(r=>r.multi[c].acc)})),unit:'×'});
+  $('#benchhead').innerHTML='<tr><th class="n">n</th><th class="n">Mo</th><th class="n">mono (µs)</th><th class="n">ns/élt</th><th class="n">ns/élt/log₂n</th><th class="n">STL (µs)</th>'+cores.map(c=>`<th class="n">${c} th. (µs)</th><th class="n">acc ${c}</th>`).join('')+'</tr>';
+  $('#benchtab').innerHTML=rows.map(r=>`<tr><td class="n">${r.n.toLocaleString('fr-FR')}</td><td class="n">${r.mo.toFixed(1)}</td><td class="n">${r.mono.toFixed(0)}</td><td class="n">${r.nsElt.toFixed(1)}</td><td class="n">${r.nsEltLog.toFixed(2)}</td><td class="n">${r.stl.toFixed(0)}</td>`+cores.map(c=>`<td class="n">${r.multi[c].us.toFixed(0)}</td><td class="n"><span class="${r.multi[c].acc>=1?'ok':'ko'}">×${r.multi[c].acc.toFixed(2)}</span></td>`).join('')+'</tr>').join('');
+}
+$('#gobench').onclick=async()=>{
+  const maxM=Math.min(32,Number($('#nb').value.replace(',','.'))),reps=Math.max(1,Math.min(9,parseInt($('#rb').value)||3));
+  if(!(maxM>0)){$('#st5').textContent='N max invalide.';return}
+  const sizes=[5e4,1e5,2.5e5,5e5,1e6,2e6,4e6,8e6,16e6,32e6].filter(n=>n<=maxM*1e6);
+  if(!sizes.length){$('#st5').textContent='N max trop petit (minimum 0,05 million).';return}
+  const hw=navigator.hardwareConcurrency||4,cores=[];for(let c=2;c<=hw;c*=2)cores.push(c);if(hw>1&&cores[cores.length-1]!==hw)cores.push(hw);
+  const pool=Array.from({length:hw},mk),rows=[],bx={cores,rows};
+  $('#gobench').disabled=true;$('#dlbench').disabled=true;
+  log('INFO',`=== Benchmark par taille : ${sizes.map(fmtN).join(', ')} · ${reps} essais · cœurs ${cores.join(', ')||'—'} ===`);
+  try{
+    await Promise.all(pool.map(w=>call(w,{warm:true})));
+    for(let i=0;i<sizes.length;i++){
+      const n=sizes[i];$('#st5').textContent=`n = ${n.toLocaleString('fr-FR')} (${i+1}/${sizes.length})…`;
+      const med=async(T,mode)=>{const v=[];for(let r=0;r<reps;r++){const x=await runSort(n,T,mode,pool);if(!x.ok)throw new Error(`tri incorrect (n=${n}, ${T} th.)`);v.push(x.total)}v.sort((a,b)=>a-b);return v[v.length>>1]*1000};
+      const mono=await med(1,0),stl=await med(1,1),row={n,mo:n*8/1e6,mono,nsElt:mono*1000/n,nsEltLog:mono*1000/n/Math.log2(n),stl,multi:{}};
+      for(const c of cores){const us=await med(c,0);row.multi[c]={us,acc:mono/us}}
+      rows.push(row);
+      log('OK',`n=${n.toLocaleString('fr-FR')} → mono ${(mono/1000).toFixed(1)} ms (${row.nsElt.toFixed(1)} ns/élt) · STL ${(stl/1000).toFixed(1)} ms`+cores.map(c=>` · ${c}th ×${row.multi[c].acc.toFixed(2)}`).join(''));
+      renderBench(bx);
+    }
+    EXP.bench=bx;$('#dlbench').disabled=false;$('#st5').textContent='Terminé.';
+  }catch(e){$('#st5').textContent='Erreur : '+e.message;log('ERROR','Benchmark : '+e.message)}
+  pool.forEach(w=>w.terminate());$('#gobench').disabled=false;
+};
+$('#dlbench').onclick=()=>{if(EXP.bench)dl('bench_tp3_wasm.csv',benchCsv(EXP.bench),'text/csv')};
+
+// ---------- Export CSV / JSON ----------
+function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:type+';charset=utf-8'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+const csvCell=v=>v==null?'':typeof v==='number'?String(+v.toFixed(4)):String(v).replace(/[;\n]/g,',');
+function allCsv(){
+  const r=[['programme','detail','n','threads','temps_ms','valeur','lat_ns','bw_gbs']];
+  EXP.sieve.forEach(x=>r.push(['crible',x.algo,x.n,'',x.temps_ms,x.premiers]));
+  EXP.somme.forEach(x=>{r.push(['somme','mono',x.n,1,x.mono_ms,x.somme]);if(x.multi_ms!=null)r.push(['somme','multi',x.n,x.threads,x.multi_ms,x.somme])});
+  EXP.sort.forEach(x=>r.push(['tri',x.algo,x.n,x.threads,x.total_ms,x.ok?'trié':'ERREUR']));
+  EXP.memory.forEach(x=>r.push(['memoire','',x.bytes,'','','',x.lat_ns,x.bw_gbs]));
+  return r.map(l=>l.map(csvCell).join(';')).join('\n')+'\n';
+}
+const allJson=()=>JSON.stringify({date:new Date().toISOString(),config:cfgData,crible:EXP.sieve,somme:EXP.somme,tri:EXP.sort,memoire:EXP.memory,niveaux_memoire:EXP.memLevels,benchmark_par_taille:EXP.bench,journal:LOG},null,2);
+const stamp=()=>new Date().toISOString().slice(0,19).replace(/[:T]/g,'-');
+$('#exp-csv').onclick=()=>{dl(`resultats-${stamp()}.csv`,allCsv(),'text/csv');$('#st6').textContent='CSV téléchargé.';log('INFO','Export CSV')};
+$('#exp-json').onclick=()=>{dl(`resultats-${stamp()}.json`,allJson(),'application/json');$('#st6').textContent='JSON téléchargé.';log('INFO','Export JSON')};
+$('#cp-json').onclick=async()=>{try{await navigator.clipboard.writeText(allJson());$('#st6').textContent='JSON copié — colle-le dans Decimen (Text snippet).'}catch(e){$('#st6').textContent='Copie impossible : utilise le téléchargement.'}log('INFO','Copie JSON pour Decimen')};
+$('#cp-csv').onclick=async()=>{try{await navigator.clipboard.writeText(allCsv());$('#st6').textContent='CSV copié — colle-le dans Decimen (Text snippet).'}catch(e){$('#st6').textContent='Copie impossible : utilise le téléchargement.'}log('INFO','Copie CSV pour Decimen')};
+
+$('#logclr').onclick=()=>{LOG.length=0;$('#log').textContent='';$('#logn').textContent=0};
+$('#logcpy').onclick=async()=>{try{await navigator.clipboard.writeText(LOG.join('\n'));$('#logcpy').textContent='Copié ✓'}catch(e){$('#logcpy').textContent='Copie impossible'}setTimeout(()=>$('#logcpy').textContent='Copier',1500)};
+$('#logdl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([LOG.join('\n')+'\n'],{type:'text/plain'}));a.download='journal-cribles.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+log('INFO','Page chargée — calculs en WebAssembly dans des Web Workers');
+showConfig().then(()=>{$('#auto').textContent='Aucun test lancé : clique sur « Lancer l’analyse complète » (ou sur le bouton de chaque carte).'});
+</script>
+</body>
+</html>
