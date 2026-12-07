@@ -32,7 +32,7 @@ details.card>summary{cursor:pointer;font-weight:600;font-size:16px}
 <body>
 <main>
 <h1>Cribles de nombres premiers</h1>
-<div class="card" style="padding:10px 16px"><b>Aller à :</b> <a href="#sec-crible">Cribles</a> · <a href="#sec-somme">Somme</a> · <a href="#sec-tri">Tri</a> · <a href="#sec-bench">Benchmark par taille</a> · <a href="#sec-mem">Mémoire L1/L2/L3/RAM/swap</a> · <a href="#wk">Temps par worker</a> · <a href="#sec-export">Export CSV/JSON</a> · <a href="#logbox">Journal</a><br><span id="auto" class="mut" style="font-size:13px">Chargement de la config…</span> <button id="rerun" style="padding:6px 14px;font-size:13px">Lancer l’analyse complète</button></div>
+<div class="card" style="padding:10px 16px"><b>Aller à :</b> <a href="#sec-crible">Cribles</a> · <a href="#sec-somme">Somme</a> · <a href="#sec-tri">Tri</a> · <a href="#sec-bench">Benchmark par taille</a> · <a href="#sec-mem">Mémoire L1/L2/L3/RAM/swap</a> · <a href="#wk">Temps par worker</a> · <a href="#sec-export">Export CSV/JSON</a> · <a href="#logbox">Journal</a><br><span id="auto" class="mut" style="font-size:13px">Analyse automatique : en attente…</span> <button id="rerun" class="sec" style="padding:4px 12px;font-size:13px">Tout relancer</button></div>
 <p class="sub">Eratosthène, Wheel mod 30, Sundaram et crible segmenté multi-threads — tout en WebAssembly, dans des Web Workers.</p>
 
 <div class="card">
@@ -519,12 +519,12 @@ let autoBusy=false;
 async function autoRun(){
   if(autoBusy)return;autoBusy=true;$('#rerun').disabled=true;
   const steps=[['Hiérarchie mémoire','#gomem'],['Tri','#gosort'],['Somme','#go2'],['Cribles','#go']];
-  log('INFO','=== Analyse complète (lancée par l’utilisateur) ===');
+  log('INFO','=== Analyse automatique ===');
   for(let i=0;i<steps.length;i++){
-    $('#auto').textContent=`Analyse : étape ${i+1}/${steps.length} — ${steps[i][0]}…`;
+    $('#auto').textContent=`Analyse automatique : étape ${i+1}/${steps.length} — ${steps[i][0]}…`;
     $(steps[i][1]).click();await new Promise(r=>setTimeout(r,60));await waitIdle(steps[i][1]);
   }
-  $('#auto').textContent='Analyse terminée — change les paramètres et relance chaque carte à volonté.';
+  $('#auto').textContent='Analyse automatique terminée — change les paramètres et relance chaque carte à volonté.';
   $('#rerun').disabled=false;autoBusy=false;
 }
 $('#rerun').onclick=autoRun;
@@ -592,7 +592,7 @@ $('#logclr').onclick=()=>{LOG.length=0;$('#log').textContent='';$('#logn').textC
 $('#logcpy').onclick=async()=>{try{await navigator.clipboard.writeText(LOG.join('\n'));$('#logcpy').textContent='Copié ✓'}catch(e){$('#logcpy').textContent='Copie impossible'}setTimeout(()=>$('#logcpy').textContent='Copier',1500)};
 $('#logdl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([LOG.join('\n')+'\n'],{type:'text/plain'}));a.download='journal-cribles.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
 log('INFO','Page chargée — calculs en WebAssembly dans des Web Workers');
-showConfig().then(()=>{$('#auto').textContent='Aucun test lancé : clique sur « Lancer l’analyse complète » (ou sur le bouton de chaque carte).'});
+showConfig().then(()=>{if(/[?&]auto=0/.test(location.search))$('#auto').textContent='Analyse automatique désactivée (?auto=0) — lance chaque carte à la main.';else setTimeout(autoRun,300)});
 </script>
 </body>
 </html>
